@@ -1,21 +1,24 @@
 import threading
 
-clients= []
+clients= []  
 lock= threading.Lock()
+presence_lock= threading.Lock()
 
 class Client:
     def __init__(self, sock):
         self.sock= sock
         self.name= None
-        self.role = "citizen"
+        self.role= "citizen"
+        self.room= None
         self.send_lock= threading.Lock()
-    
+
     def send(self, data):
         try:
             with self.send_lock:
                 self.sock.sendall(data)
         except OSError:
-            pass
+            pass  
+
 
 def add(client, name):
     with lock:
@@ -25,13 +28,19 @@ def add(client, name):
         clients.append(client)
         return True
 
+
 def remove(client):
     with lock:
         if client in clients:
             clients.remove(client)
 
-def broadcast(data):
+
+def broadcast(data, room):
     with lock:
-        everyone= list(clients)
-    for client in everyone:
+        members= [c for c in clients if c.room==room]
+    for client in members:
         client.send(data)
+
+def everyone():
+    with lock:
+        return list(clients)

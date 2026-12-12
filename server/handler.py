@@ -5,9 +5,9 @@ from config import DEFAULT_ROOMS, MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
 from database import db
 from server import state
 
-CLIENT_TYPES= ("register", "login", "join", "chat", 
-"private", "kick", "ban")
+CLIENT_TYPES= ("register", "login", "join", "chat", "private", "kick", "ban")
 FIELDS= ("username", "password", "room", "recipient", "text")
+
 
 def make_message(type, sender="", text="", room=None, recipient=None):
     return {
@@ -20,17 +20,19 @@ def make_message(type, sender="", text="", room=None, recipient=None):
     }
 
 def encode(message):
-    return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+    return (json.dumps(message, ensure_ascii=False)+"\n").encode("utf-8")
+
 
 def read_lines(sock):
     buffer= b""
     while True:
-        chuck= sock.recv(4096)
-        if not chuck:
+        chunk= sock.recv(4096)
+        if not chunk:
             return
-        buffer+=chuck
+        buffer+=chunk
         while b"\n" in buffer:
             line, buffer= buffer.split(b"\n", 1)
+
             if len(line)>MAX_LINE_BYTES:
                 raise ValueError("Line is too long")
             yield line
@@ -49,24 +51,37 @@ def parse_message(line):
     message= {"type": data["type"]}
     for field in FIELDS:
         value= data.get(field, "")
-
         if not isinstance(value, str):
             raise ValueError(f"{field} must be text")
         value.encode("utf-8")
         message[field]= value
 
     message["text"]= message["text"].strip()
+
     if len(message["text"])>MAX_MESSAGE_LENGTH:
-        raise ValueError("Messgae is too long")
+        raise ValueError("Message is too long")
     if message["type"] in ("chat", "private") and not message["text"]:
         raise ValueError("Message is empty")
     return message
 
+
 def send_error(client, text):
     client.send(encode(make_message("error", text=text)))
 
-def notice(text):
-    state.broadcast(encode(make_message("notice", text=text)))
+def notice(room, text):
+    state.broadcast(encode(make_message("notice", text=text, room=room)), room)
+
+def send_citizens():
+    with state.presence_lock:
+        online= state.everyone()
+        message= make_message("users")
+        message["users"]= [
+            {"name": c.name, "role": c.role, "room": c.room} for c in online
+        ]
+        data= encode(message)
+        for c in online:
+            c.send(data)
+
 
 def register(client, username, password):
     name= username.strip()
@@ -74,7 +89,7 @@ def register(client, username, password):
         send_error(client, "You are already logged in")
     elif not (name.isascii() and name.isalnum() and len(name)<=20):
         send_error(client, "Name: 1-20 English letters or numbers")
-    elif not 6<=len(password) <= 64:
+    elif not 6<=len(password)<=64:
         send_error(client, "Password: 6-64 characters")
     elif not db.create_user(name, password):
         send_error(client, "That name is already registered")
@@ -93,13 +108,28 @@ def login(client, username, password):
         return
 
     client.role= user["role"]
+    client.room= DEFAULT_ROOMS[0]
     if not state.add(client, user["username"]):
         send_error(client, "That citizen is already online")
         return
 
     title= "Censor" if client.role=="censor" else "Citizen"
-    client.send(encode(make_message("ok", text=f"Welcome, {title} {client.name}")))
-    notice(f"{client.name} entered the Forum")
+    welcome= f"Welcome, {title} {client.name}. You are in {client.room}"
+    client.send(encode(make_message("ok", text=welcome, room=client.room)))
+    notice(client.room, f"{client.name} joined {client.room}")
+
+
+def join(client, name):
+    room= next((r for r in DEFAULT_ROOMS if r.lower()==name.strip().lower()), None)
+    if room is None:
+        send_error(client, "Forums: " + ", ".join(DEFAULT_ROOMS))
+    elif room==client.room:
+        send_error(client, f"You are already in {room}")
+    else:
+        old_room, client.room= client.room, room
+        notice(old_room, f"{client.name} left {old_room}")
+        client.send(encode(make_message("ok", text=f"You are in {room}", room=room)))
+        notice(room, f"{client.name} joined {room}")
 
 
 def route(client, message):
@@ -109,9 +139,11 @@ def route(client, message):
         login(client, message["username"], message["password"])
     elif not client.name:
         send_error(client, "Log in first")
+    elif message["type"]=="join":
+        join(client, message["room"])
     elif message["type"]=="chat":
-        reply= make_message("chat", client.name, message["text"], room=DEFAULT_ROOMS[0])
-        state.broadcast(encode(reply))
+        reply = make_message("chat", client.name, message["text"], room=client.room)
+        state.broadcast(encode(reply), client.room)
     else:
         send_error(client, "Not available yet")
 
@@ -126,10 +158,9 @@ def handle_client(sock):
                 continue
             route(client, message)
     except (OSError, ValueError):
-        pass
+        pass  
     finally:
         state.remove(client)
         if client.name:
-            notice(f"{client.name} left the Forum")
+            notice(client.room, f"{client.name} left {client.room}")
         sock.close()
-
