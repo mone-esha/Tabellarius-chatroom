@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone
 
 from config import DEFAULT_ROOMS, MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
+from database import db
 from server import state
 
 CLIENT_TYPES= ("register", "login", "join", "chat", 
@@ -67,26 +68,49 @@ def send_error(client, text):
 def notice(text):
     state.broadcast(encode(make_message("notice", text=text)))
 
-def login(client, username):
+def register(client, username, password):
     name= username.strip()
     if client.name:
         send_error(client, "You are already logged in")
-    elif not (name.isalnum() and len(name)<=20):
-        send_error(client, "Use 1-20 letters or numbers")
-    elif not state.add(client, name):
-        send_error(client, "That name is already in use")
+    elif not (name.isascii() and name.isalnum() and len(name)<=20):
+        send_error(client, "Name: 1-20 English letters or numbers")
+    elif not 6<=len(password) <= 64:
+        send_error(client, "Password: 6-64 characters")
+    elif not db.create_user(name, password):
+        send_error(client, "That name is already registered")
     else:
-        client.send(encode(make_message("ok", text=f"Welcome, {name}")))
-        notice(f"{name} entered the Forum")
+        login(client, name, password)
+
+
+def login(client, username, password):
+    if client.name:
+        send_error(client, "You are already logged in")
+        return
+
+    user= db.check_login(username.strip(), password)
+    if user is None:
+        send_error(client, "Wrong name or password")
+        return
+
+    client.role= user["role"]
+    if not state.add(client, user["username"]):
+        send_error(client, "That citizen is already online")
+        return
+
+    title= "Censor" if client.role=="censor" else "Citizen"
+    client.send(encode(make_message("ok", text=f"Welcome, {title} {client.name}")))
+    notice(f"{client.name} entered the Forum")
+
 
 def route(client, message):
-    if message["type"]=="login":
-        login(client, message["username"])
+    if message["type"]=="register":
+        register(client, message["username"], message["password"])
+    elif message["type"]=="login":
+        login(client, message["username"], message["password"])
     elif not client.name:
         send_error(client, "Log in first")
     elif message["type"]=="chat":
-        reply= make_message("chat", client.name, message["text"],
-        room=DEFAULT_ROOMS[0])
+        reply= make_message("chat", client.name, message["text"], room=DEFAULT_ROOMS[0])
         state.broadcast(encode(reply))
     else:
         send_error(client, "Not available yet")

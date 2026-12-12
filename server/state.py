@@ -7,6 +7,7 @@ class Client:
     def __init__(self, sock):
         self.sock= sock
         self.name= None
+        self.role = "citizen"
         self.send_lock= threading.Lock()
     
     def send(self, data):
