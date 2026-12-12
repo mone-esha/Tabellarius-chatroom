@@ -124,11 +124,44 @@ def make_censor(username):
         cursor= conn.execute("UPDATE users SET role = 'censor' WHERE username = ?", (username,))
         return cursor.rowcount == 1
 
+def find_user(username):
+    with connect() as conn:
+        return conn.execute(
+            "SELECT id, username, role FROM users WHERE username = ?", (username,)
+        ).fetchone()
+
+
+def ban_user(username, banned_by):
+    with connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO bans (user_id, banned_by) VALUES (?, ?)",
+            (find_user(username)["id"], find_user(banned_by)["id"]),
+        )
+
+
+def is_banned(username):
+    with connect() as conn:
+        return conn.execute(
+            """SELECT 1 FROM bans JOIN users ON users.id = bans.user_id
+               WHERE users.username = ?""",
+            (username,),
+        ).fetchone() is not None
+
+
+def pardon(username):
+    with connect() as conn:
+        cursor= conn.execute(
+            "DELETE FROM bans WHERE user_id = (SELECT id FROM users WHERE username = ?)",
+            (username,),
+        )
+        return cursor.rowcount==1
 
 if __name__ == "__main__":
     init_db()
     if len(sys.argv)==3 and sys.argv[1]=="censor":
         done= make_censor(sys.argv[2])
         print("Censor appointed" if done else "No such user. Register first.")
+    elif len(sys.argv)==3 and sys.argv[1]=="pardon":
+        print("Exile lifted" if pardon(sys.argv[2]) else "That user is not exiled")
     else:
         print(f"Database ready: {DB_PATH}")

@@ -1,11 +1,12 @@
 import json
+import socket
 from datetime import datetime, timezone
 
 from config import DEFAULT_ROOMS, MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
 from database import db
 from server import state
 
-CLIENT_TYPES= ("register", "login", "join", "chat", "private", "kick", "ban")
+CLIENT_TYPES= ("register", "login", "join", "chat", "private", "kick", "ban", "pardon")
 FIELDS= ("username", "password", "room", "recipient", "text")
 
 
@@ -32,7 +33,6 @@ def read_lines(sock):
         buffer+=chunk
         while b"\n" in buffer:
             line, buffer= buffer.split(b"\n", 1)
-
             if len(line)>MAX_LINE_BYTES:
                 raise ValueError("Line is too long")
             yield line
@@ -53,11 +53,10 @@ def parse_message(line):
         value= data.get(field, "")
         if not isinstance(value, str):
             raise ValueError(f"{field} must be text")
-        value.encode("utf-8")
+        value.encode("utf-8") 
         message[field]= value
 
     message["text"]= message["text"].strip()
-
     if len(message["text"])>MAX_MESSAGE_LENGTH:
         raise ValueError("Message is too long")
     if message["type"] in ("chat", "private") and not message["text"]:
@@ -85,7 +84,7 @@ def send_citizens():
 def send_history(client):
     for row in db.room_history(client.room):
         message= make_message("history", row["sender"], row["text"], room=client.room)
-        message["time"]= row["created_at"]
+        message["time"] = row["created_at"]
         client.send(encode(message))
 
 
@@ -113,15 +112,18 @@ def login(client, username, password):
         send_error(client, "Wrong name or password")
         return
 
+    if db.is_banned(user["username"]):
+        send_error(client, "You have been exiled")
+        return
+
     client.role= user["role"]
     client.room= DEFAULT_ROOMS[0]
     if not state.add(client, user["username"]):
         send_error(client, "That citizen is already online")
         return
 
-    title= "Censor" if client.role=="censor" else "Citizen"
+    title= "Censor" if client.role == "censor" else "Citizen"
     welcome= f"Welcome, {title} {client.name}. You are in {client.room}"
-
     client.send(encode(make_message("ok", text=welcome, room=client.room)))
     send_history(client)
     notice(client.room, f"{client.name} joined {client.room}")
@@ -151,7 +153,58 @@ def private(client, recipient, text):
     else:
         data= encode(make_message("private", client.name, text, recipient=target.name))
         target.send(data)
-        client.send(data)
+        client.send(data) 
+
+
+def leave(client, text):
+    if state.remove(client):
+        notice(client.room, text)
+        send_citizens()
+
+
+def eject(target, what):
+    target.ejected= True
+    target.send(encode(make_message("notice", text=f"You have been {what}")))
+    leave(target, f"{target.name} was {what}")
+    try:
+        target.sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass 
+
+
+def moderate(client, action, name):
+    if client.role!="censor":
+        send_error(client, "Only a Censor can do that")
+        return
+
+    user= db.find_user(name.strip())
+    if user is None:
+        send_error(client, "No such citizen")
+        return
+    if action=="pardon":
+        if db.pardon(user["username"]):
+            text= f"{user['username']} was pardoned"
+            client.send(encode(make_message("ok", text=text)))
+        else:
+            send_error(client, "That citizen is not exiled")
+        return
+    if user["role"]=="censor":
+        send_error(client, "A Censor cannot be ejected or exiled")
+        return
+
+    if action=="ban":
+        db.ban_user(user["username"], client.name)
+    target = state.find(user["username"])
+
+    if action=="kick" and target is None:
+        send_error(client, "That citizen is not online")
+        return
+
+    what= "exiled" if action=="ban" else "ejected from the Forum"
+    if target:
+        eject(target, what)
+    client.send(encode(make_message("ok", text=f"{user['username']} was {what}")))
+
 
 def route(client, message):
     if message["type"]=="register":
@@ -164,6 +217,8 @@ def route(client, message):
         join(client, message["room"])
     elif message["type"]=="private":
         private(client, message["recipient"], message["text"])
+    elif message["type"] in ("kick", "ban", "pardon"):
+        moderate(client, message["type"], message["recipient"])
     elif message["type"]=="chat":
         reply= make_message("chat", client.name, message["text"], room=client.room)
         db.save_message(client.room, client.name, message["text"], reply["time"])
@@ -175,6 +230,8 @@ def handle_client(sock):
     client= state.Client(sock)
     try:
         for line in read_lines(sock):
+            if client.ejected:
+                break
             try:
                 message= parse_message(line)
             except ValueError as error:
@@ -184,8 +241,6 @@ def handle_client(sock):
     except (OSError, ValueError):
         pass  
     finally:
-        state.remove(client)
         if client.name:
-            notice(client.room, f"{client.name} left {client.room}")
-            send_citizens()
+            leave(client, f"{client.name} left {client.room}")
         sock.close()

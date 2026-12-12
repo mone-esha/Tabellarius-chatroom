@@ -1,8 +1,9 @@
 import threading
 
-clients= []  
+clients= []
 lock= threading.Lock()
-presence_lock= threading.Lock()
+presence_lock= threading.Lock() 
+
 
 class Client:
     def __init__(self, sock):
@@ -10,6 +11,7 @@ class Client:
         self.name= None
         self.role= "citizen"
         self.room= None
+        self.ejected= False
         self.send_lock= threading.Lock()
 
     def send(self, data):
@@ -17,7 +19,7 @@ class Client:
             with self.send_lock:
                 self.sock.sendall(data)
         except OSError:
-            pass  
+            pass
 
 
 def add(client, name):
@@ -31,8 +33,10 @@ def add(client, name):
 
 def remove(client):
     with lock:
-        if client in clients:
-            clients.remove(client)
+        if client not in clients:
+            return False
+        clients.remove(client)
+        return True
 
 
 def broadcast(data, room):
@@ -46,4 +50,4 @@ def everyone():
         return list(clients)
 
 def find(name):
-    return next((c for c in everyone() if c.name.lower() == name.lower()), None)
+    return next((c for c in everyone() if c.name.lower()==name.lower()), None)
