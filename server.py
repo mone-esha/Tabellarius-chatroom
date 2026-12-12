@@ -18,8 +18,18 @@ def broadcast(message):
 def handle(client):
     while True:
         try:
-            msg= client.recv(1024)
-            broadcast(msg)
+            message= msg= client.recv(1024)
+            if message.decode('ascii').startswith('KICK'):
+                name_to_kick= message.decode('ascii')[5:]
+                kick_user(name_to_kick)
+            elif message.decode('ascii').startswith('BAN'):
+                name_to_ban= message.decode('ascii')[4:]
+                kick_user(name_to_ban)
+                with open('bans.txt', 'a') as f:
+                    f.write(f'{name_to_ban}\n')
+                print(f'{name_to_ban} was banned')
+            else:
+                broadcast(msg)
         except:
             index= clients.index(client)
             clients.remove(client)
