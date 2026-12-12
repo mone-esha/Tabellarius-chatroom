@@ -1,4 +1,8 @@
+import hashlib
+import hmac
+import os
 import sqlite3
+import sys
 from contextlib import contextmanager
 
 from config import DB_PATH, DEFAULT_ROOMS
@@ -58,6 +62,48 @@ def init_db():
         )
 
 
+def hash_password(password, salt=None):
+    salt= salt or os.urandom(16)
+    digest= hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1)
+    return f"{salt.hex()}${digest.hex()}"
+
+
+def create_user(username, password):
+    try:
+        with connect() as conn:
+            conn.execute(
+                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                (username, hash_password(password)),
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def check_login(username, password):
+    with connect() as conn:
+        user= conn.execute(
+            "SELECT username, password_hash, role FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()
+    if user is None:
+        return None
+    salt= bytes.fromhex(user["password_hash"].split("$")[0])
+    if hmac.compare_digest(hash_password(password, salt), user["password_hash"]):
+        return user
+    return None
+
+
+def make_censor(username):
+    with connect() as conn:
+        cursor= conn.execute("UPDATE users SET role = 'censor' WHERE username = ?", (username,))
+        return cursor.rowcount == 1
+
+
 if __name__ == "__main__":
     init_db()
-    print(f"Database ready: {DB_PATH}")
+    if len(sys.argv)==3 and sys.argv[1]=="censor":
+        done= make_censor(sys.argv[2])
+        print("Censor appointed" if done else "No such user. Register first.")
+    else:
+        print(f"Database ready: {DB_PATH}")
