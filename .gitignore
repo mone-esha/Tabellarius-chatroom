@@ -1,0 +1,5 @@
+bans.txt
+__pycache__/
+*.db
+.venv/
+test_client.py
