@@ -142,6 +142,16 @@ def join(client, name):
         notice(room, f"{client.name} joined {room}")
         send_citizens()
 
+def private(client, recipient, text):
+    target= state.find(recipient.strip())
+    if target is None:
+        send_error(client, "That citizen is not online")
+    elif target is client:
+        send_error(client, "You cannot send a scroll to yourself")
+    else:
+        data= encode(make_message("private", client.name, text, recipient=target.name))
+        target.send(data)
+        client.send(data)
 
 def route(client, message):
     if message["type"]=="register":
@@ -152,6 +162,8 @@ def route(client, message):
         send_error(client, "Log in first")
     elif message["type"]=="join":
         join(client, message["room"])
+    elif message["type"]=="private":
+        private(client, message["recipient"], message["text"])
     elif message["type"]=="chat":
         reply= make_message("chat", client.name, message["text"], room=client.room)
         db.save_message(client.room, client.name, message["text"], reply["time"])

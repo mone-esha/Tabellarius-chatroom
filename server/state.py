@@ -44,3 +44,6 @@ def broadcast(data, room):
 def everyone():
     with lock:
         return list(clients)
+
+def find(name):
+    return next((c for c in everyone() if c.name.lower() == name.lower()), None)
