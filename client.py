@@ -35,8 +35,19 @@ def receive():
 
 def write():
     while True:
+        if stop_thread:
+            break
         msg= f'{nickname}:{input("")}'
-        client.send(msg.encode('ascii'))
+        if msg[len(nickname)+2:].startswith('/'):
+            if nickname=='admin':
+                if msg[len(nickname)+2:].startswith('/kick'):
+                    client.send(f'KICK {msg[len(nickname)+2+6]}'.endcode('ascii'))
+                elif msg[len(nickname)+2:].startswith('/ban'):
+                    client.send(f'BAN {msg[len(nickname)+2+5]}'.endcode('ascii'))
+            else:
+                print("Commands can only be execited by the admin")
+        else:
+            client.send(msg.encode('ascii'))
 
 receive_thread= threading.Thread(target=receive)
 receive_thread.start()
