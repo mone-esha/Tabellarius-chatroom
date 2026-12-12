@@ -20,14 +20,22 @@ def handle(client):
         try:
             message= msg= client.recv(1024)
             if message.decode('ascii').startswith('KICK'):
-                name_to_kick= message.decode('ascii')[5:]
-                kick_user(name_to_kick)
+                if nicknames[clients.index(clients)]=='admin':
+                    name_to_kick= message.decode('ascii')[5:]
+                    kick_user(name_to_kick)
+                else:
+                    client.send('Command was refused'.encode('ascii'))
+
             elif message.decode('ascii').startswith('BAN'):
-                name_to_ban= message.decode('ascii')[4:]
-                kick_user(name_to_ban)
-                with open('bans.txt', 'a') as f:
-                    f.write(f'{name_to_ban}\n')
-                print(f'{name_to_ban} was banned')
+                if nicknames[clients.index(clients)]=='admin':
+                    name_to_ban= message.decode('ascii')[4:]
+                    kick_user(name_to_ban)
+                    with open('bans.txt', 'a') as f:
+                        f.write(f'{name_to_ban}\n')
+                 print(f'{name_to_ban} was banned')
+                else:
+                    client.send('Command was refused'.encode('ascii'))
+
             else:
                 broadcast(msg)
         except:
@@ -46,6 +54,16 @@ def receive():
 
         client.send('NICK'.encode('ascii'))
         nickname= client.recv(1024).decode('ascii')
+
+        with open('bans.txt', 'r') as f:
+            bans= f.readlines()
+
+        if nickname+'\n' in bans:
+            client.send('BAN'.encode('ascii'))
+            client.close()
+            continue
+
+        
 
         if nickname=='admin':
             client.send('PASS').encode('ascii')
@@ -67,6 +85,16 @@ def receive():
 
         thread= threading.Thread(target=handle, args=(client,))
         thread.start()
+
+def kick_user(name):
+    if name in nicknames:
+        name_index= nicknames.index(name)
+        client_to_kick= clients[name_index]
+        clients.remove(client_to_kick)
+        client_to_kick.send('You were kicked by an admin'.encode('ascii'))
+        nicknames.remove(name)
+
+        broadcase(f'{name} was kicked by an admin'.encode('ascii'))
 
 print("Server is listening...")
 receive()
