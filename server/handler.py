@@ -25,7 +25,7 @@ def read_lines(sock):
     buffer= b""
     while True:
         chuck= sock.recv(4096)
-        if ot chuck:
+        if not chuck:
             return
         buffer+=chuck
         while b"\n" in buffer:
@@ -57,7 +57,7 @@ def parse_message(line):
     message["text"]= message["text"].strip()
     if len(message["text"])>MAX_MESSAGE_LENGTH:
         raise ValueError("Messgae is too long")
-    if message["type"] in ("chat", private) and not message["text"]:
+    if message["type"] in ("chat", "private") and not message["text"]:
         raise ValueError("Message is empty")
     return message
 

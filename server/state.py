@@ -29,7 +29,7 @@ def remove(client):
         if client in clients:
             clients.remove(client)
 
-def broadcase(data):
+def broadcast(data):
     with lock:
         everyone= list(clients)
     for client in everyone:
