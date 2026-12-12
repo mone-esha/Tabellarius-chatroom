@@ -1,7 +1,8 @@
 import json
 from datetime import datetime, timezone
 
-from config import MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
+from config import DEFAULT_ROOMS, MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
+from server import state
 
 CLIENT_TYPES= ("register", "login", "join", "chat", 
 "private", "kick", "ban")
@@ -59,4 +60,52 @@ def parse_message(line):
     if message["type"] in ("chat", private) and not message["text"]:
         raise ValueError("Message is empty")
     return message
+
+def send_error(client, text):
+    client.send(encode(make_message("error", text=text)))
+
+def notice(text):
+    state.broadcast(encode(make_message("notice", text=text)))
+
+def login(client, username):
+    name= username.strip()
+    if client.name:
+        send_error(client, "You are already logged in")
+    elif not (name.isalnum() and len(name)<=20):
+        send_error(client, "Use 1-20 letters or numbers")
+    elif not state.add(client, name):
+        send_error(client, "That name is already in use")
+    else:
+        client.send(encode(make_message("ok", text=f"Welcome, {name}")))
+        notice(f"{name} entered the Forum")
+
+def route(client, message):
+    if message["type"]=="login":
+        login(client, message["username"])
+    elif not client.name:
+        send_error(client, "Log in first")
+    elif message["type"]=="chat":
+        reply= make_message("chat", client.name, message["text"],
+        room=DEFAULT_ROOMS[0])
+        state.broadcast(encode(reply))
+    else:
+        send_error(client, "Not available yet")
+
+def handle_client(sock):
+    client= state.Client(sock)
+    try:
+        for line in read_lines(sock):
+            try:
+                message= parse_message(line)
+            except ValueError as error:
+                send_error(client, str(error))
+                continue
+            route(client, message)
+    except (OSError, ValueError):
+        pass
+    finally:
+        state.remove(client)
+        if client.name:
+            notice(f"{client.name} left the Forum")
+        sock.close()
 
