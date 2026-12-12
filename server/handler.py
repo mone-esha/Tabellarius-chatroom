@@ -117,6 +117,7 @@ def login(client, username, password):
     welcome= f"Welcome, {title} {client.name}. You are in {client.room}"
     client.send(encode(make_message("ok", text=welcome, room=client.room)))
     notice(client.room, f"{client.name} joined {client.room}")
+    send_citizens()
 
 
 def join(client, name):
@@ -130,6 +131,7 @@ def join(client, name):
         notice(old_room, f"{client.name} left {old_room}")
         client.send(encode(make_message("ok", text=f"You are in {room}", room=room)))
         notice(room, f"{client.name} joined {room}")
+        send_citizens()
 
 
 def route(client, message):
@@ -163,4 +165,5 @@ def handle_client(sock):
         state.remove(client)
         if client.name:
             notice(client.room, f"{client.name} left {client.room}")
+            send_citizens()
         sock.close()
