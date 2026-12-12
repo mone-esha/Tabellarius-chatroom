@@ -82,6 +82,12 @@ def send_citizens():
         for c in online:
             c.send(data)
 
+def send_history(client):
+    for row in db.room_history(client.room):
+        message= make_message("history", row["sender"], row["text"], room=client.room)
+        message["time"]= row["created_at"]
+        client.send(encode(message))
+
 
 def register(client, username, password):
     name= username.strip()
@@ -115,7 +121,9 @@ def login(client, username, password):
 
     title= "Censor" if client.role=="censor" else "Citizen"
     welcome= f"Welcome, {title} {client.name}. You are in {client.room}"
+
     client.send(encode(make_message("ok", text=welcome, room=client.room)))
+    send_history(client)
     notice(client.room, f"{client.name} joined {client.room}")
     send_citizens()
 
@@ -130,6 +138,7 @@ def join(client, name):
         old_room, client.room= client.room, room
         notice(old_room, f"{client.name} left {old_room}")
         client.send(encode(make_message("ok", text=f"You are in {room}", room=room)))
+        send_history(client)
         notice(room, f"{client.name} joined {room}")
         send_citizens()
 
@@ -144,7 +153,8 @@ def route(client, message):
     elif message["type"]=="join":
         join(client, message["room"])
     elif message["type"]=="chat":
-        reply = make_message("chat", client.name, message["text"], room=client.room)
+        reply= make_message("chat", client.name, message["text"], room=client.room)
+        db.save_message(client.room, client.name, message["text"], reply["time"])
         state.broadcast(encode(reply), client.room)
     else:
         send_error(client, "Not available yet")

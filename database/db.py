@@ -5,7 +5,7 @@ import sqlite3
 import sys
 from contextlib import contextmanager
 
-from config import DB_PATH, DEFAULT_ROOMS
+from config import DB_PATH, DEFAULT_ROOMS, HISTORY_LIMIT
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -60,6 +60,31 @@ def init_db():
             "INSERT OR IGNORE INTO rooms (name) VALUES (?)",
             [(name,) for name in DEFAULT_ROOMS],
         )
+
+def save_message(room, sender, text, created_at):
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO messages (room_id, sender_id, text, created_at)
+               VALUES ((SELECT id FROM rooms WHERE name = ?),
+                       (SELECT id FROM users WHERE username = ?), ?, ?)""",
+            (room, sender, text, created_at),
+        )
+
+
+def room_history(room):
+    """Return the newest messages of a forum, oldest first."""
+    with connect() as conn:
+        rows= conn.execute(
+            """SELECT users.username AS sender, messages.text, messages.created_at
+               FROM messages
+               JOIN users ON users.id = messages.sender_id
+               JOIN rooms ON rooms.id = messages.room_id
+               WHERE rooms.name = ?
+               ORDER BY messages.id DESC
+               LIMIT ?""",
+            (room, HISTORY_LIMIT),
+        ).fetchall()
+    return rows[::-1]
 
 
 def hash_password(password, salt=None):
