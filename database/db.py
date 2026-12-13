@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 from contextlib import contextmanager
+from pathlib import Path
 
 from config import DB_PATH, DEFAULT_ROOMS, HISTORY_LIMIT
 
@@ -54,6 +55,7 @@ def connect():
 
 
 def init_db():
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
         conn.executemany(
@@ -71,7 +73,7 @@ def save_message(room, sender, text, created_at):
         )
 
 
-def room_history(room):
+def room_history(room, limit=HISTORY_LIMIT):
     """Return the newest messages of a forum, oldest first."""
     with connect() as conn:
         rows= conn.execute(
@@ -82,9 +84,18 @@ def room_history(room):
                WHERE rooms.name = ?
                ORDER BY messages.id DESC
                LIMIT ?""",
-            (room, HISTORY_LIMIT),
+            (room, limit),
         ).fetchall()
     return rows[::-1]
+
+def list_rooms():
+    with connect() as conn:
+        return [row["name"] for row in conn.execute("SELECT name FROM rooms ORDER BY id")]
+
+
+def add_room(name):
+    with connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO rooms (name) VALUES (?)", (name,))
 
 
 def hash_password(password, salt=None):
@@ -113,7 +124,13 @@ def check_login(username, password):
         ).fetchone()
     if user is None:
         return None
-    salt= bytes.fromhex(user["password_hash"].split("$")[0])
+    try:
+        salt_hex, _, _ = user["password_hash"].partition("$")
+        if not salt_hex:
+            return None
+        salt= bytes.fromhex(salt_hex)
+    except ValueError:
+        return None
     if hmac.compare_digest(hash_password(password, salt), user["password_hash"]):
         return user
     return None
@@ -121,8 +138,11 @@ def check_login(username, password):
 
 def make_censor(username):
     with connect() as conn:
-        cursor= conn.execute("UPDATE users SET role = 'censor' WHERE username = ?", (username,))
-        return cursor.rowcount == 1
+        cursor= conn.execute(
+            "UPDATE users SET role = 'censor' WHERE username = ?", (username,)
+        )
+        return cursor.rowcount==1
+
 
 def find_user(username):
     with connect() as conn:
@@ -133,10 +153,19 @@ def find_user(username):
 
 def ban_user(username, banned_by):
     with connect() as conn:
-        conn.execute(
+        target= conn.execute(
+            "SELECT id FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        censor= conn.execute(
+            "SELECT id FROM users WHERE username = ?", (banned_by,)
+        ).fetchone()
+        if target is None or censor is None:
+            return False
+        cursor= conn.execute(
             "INSERT OR IGNORE INTO bans (user_id, banned_by) VALUES (?, ?)",
-            (find_user(username)["id"], find_user(banned_by)["id"]),
+            (target["id"], censor["id"]),
         )
+        return cursor.rowcount==1
 
 
 def is_banned(username):
@@ -156,7 +185,8 @@ def pardon(username):
         )
         return cursor.rowcount==1
 
-if __name__ == "__main__":
+
+if __name__=="__main__":
     init_db()
     if len(sys.argv)==3 and sys.argv[1]=="censor":
         done= make_censor(sys.argv[2])
