@@ -118,6 +118,10 @@ body {
   border-color: var(--gold);
 }
 
+.forum-item.owned {
+  font-weight: 700;
+}
+
 .center-panel {
   justify-content: space-between;
 }
@@ -153,14 +157,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  /* FIX: was rgba(24df, 240, 220, 0.35) — invalid channel value.
-     Now a warm parchment tint that actually renders. */
   background: rgba(244, 235, 214, 0.35);
   box-shadow: inset 0 2px 8px rgba(42, 29, 21, 0.08);
   border-radius: 2px;
 }
 
-/* Base message dispatch card */
 .msg-row {
   max-width: 78%;
   padding: 10px 14px;
@@ -172,7 +173,6 @@ body {
   transition: transform 0.15s ease;
 }
 
-/* Dispatch Header: Sender & Timestamp */
 .msg-header {
   display: flex;
   justify-content: space-between;
@@ -192,7 +192,7 @@ body {
 
 .msg-time {
   font-family: "JetBrains Mono", monospace;
-  font-size: 0.50rem;
+  font-size: 0.65rem;
   color: var(--muted);
 }
 
@@ -203,7 +203,6 @@ body {
   white-space: pre-wrap;
 }
 
-/* 🏛️ OTHER CITIZENS' DISPATCH (Left aligned - Antique Scribe Scroll) */
 .msg-other {
   align-self: flex-start;
   background: #fbf5e6;
@@ -221,15 +220,11 @@ body {
   color: var(--crimson);
 }
 
-/* 👑 YOUR DISPATCH (Right aligned - Imperial Sealed Dispatch)
-   FIX: deeper, warmer amber so it stands apart from the pale
-   parchment used for other citizens. */
 .msg-self {
   align-self: flex-end;
-  background: #e6c37a;                 /* deeper amber — change this line */
+  background: #e6c37a;
   border: 1px solid var(--gold);
   border-right: 4px solid var(--crimson);
-  /* FIX: tail on the right, matching a right-aligned bubble. */
   border-radius: 12px 2px 2px 12px;
   box-shadow: 0 3px 6px rgba(142, 36, 27, 0.15),
     inset 0 0 10px rgba(184, 139, 42, 0.18);
@@ -243,9 +238,6 @@ body {
   border-bottom: 1px dashed rgba(142, 36, 27, 0.3);
 }
 
-/* 📯 SYSTEM PROCLAMATIONS (Centered herald banner)
-   FIX: row direction so ❧ flourishes sit beside the text
-   instead of stacking above/below it. */
 .msg-system {
   align-self: center;
   max-width: 85%;
@@ -260,7 +252,7 @@ body {
   font-family: "Cinzel", Georgia, serif;
   letter-spacing: 0.03em;
   display: flex;
-  flex-direction: row;      /* override .msg-row column */
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -272,6 +264,65 @@ body {
   color: var(--gold);
   font-size: 0.85rem;
   margin: 0 4px;
+}
+
+/* ---------- edit / delete additions ---------- */
+
+.msg-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  align-self: flex-end;
+}
+
+.msg-self .msg-actions {
+  align-self: flex-start;
+}
+
+.msg-act {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.msg-row:hover .msg-act {
+  opacity: 1;
+}
+
+.msg-act:hover {
+  background: var(--parchment-dark);
+  color: var(--ink);
+  border-color: var(--gold);
+}
+
+.msg-act.danger:hover {
+  background: var(--crimson);
+  color: #fff8eb;
+  border-color: var(--crimson-hover);
+}
+
+.msg-edited {
+  font-style: italic;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.msg-deleted {
+  font-style: italic;
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+  border-color: rgba(102, 86, 69, 0.4);
+  box-shadow: none;
+  align-self: center;
+  max-width: 85%;
+  padding: 4px 12px;
 }
 
 /* ==========================================

@@ -10,15 +10,18 @@ const $ = (id) => document.getElementById(id);
 $("message-input").maxLength = 500;
 
 let socket = null;
-let farewell = ""; // why we were disconnected
+let farewell = "";
 let myName = "";
 let iAmCensor = false;
+let iAmOwner = false;
 let currentRoom = "";
-let rooms = [];
-let view = { type: "room" }; // "room", "scroll" (with key) or "archive"
-let roomLines = [];
+let rooms = [];              // [{name, owner}]
+let view = { type: "room" };
+let roomLines = [];          // array of DOM nodes, one per visible message/system line
 let archiveLines = [];
-const scrolls = new Map(); // lowercase name -> { name, lines, unread }
+const scrolls = new Map();   // lowercase name -> { name, lines, unread }
+// id -> { el, msg } for every rendered chat message (room, archive, or scroll)
+const messageIndex = new Map();
 
 function send(message) {
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -26,7 +29,6 @@ function send(message) {
   }
 }
 
-// textContent (never innerHTML) keeps other people's text harmless
 function element(tag, text, className) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -39,6 +41,16 @@ function button(label, onClick, className) {
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
+}
+
+function roomOwnerName(room) {
+  const r = rooms.find((x) => x.name === room);
+  return r ? r.owner : null;
+}
+
+function isOwnerOfCurrentRoom() {
+  const owner = roomOwnerName(currentRoom);
+  return Boolean(owner) && owner.toLowerCase() === myName.toLowerCase();
 }
 
 // ---------- signing in ----------
@@ -66,12 +78,14 @@ $("auth-form").addEventListener("submit", (event) => {
 
 function disconnected() {
   iAmCensor = false;
+  iAmOwner = false;
   currentRoom = "";
   myName = "";
   view = { type: "room" };
   roomLines = [];
   archiveLines = [];
   scrolls.clear();
+  messageIndex.clear();
   $("message-feed").replaceChildren();
   $("citizen-list").replaceChildren();
   $("scroll-list").replaceChildren();
@@ -100,12 +114,20 @@ function receive(m) {
     addToRoom(systemLine(m.text));
   } else if (m.type === "chat" || m.type === "history") {
     addToRoom(messageLine(m, m.type === "history"));
+  } else if (m.type === "chat_edit") {
+    applyEdit(m);
+  } else if (m.type === "chat_delete") {
+    applyDelete(m);
   } else if (m.type === "private") {
     addScroll(m);
   } else if (m.type === "archive") {
     appendArchive(messageLine(m, true));
   } else if (m.type === "users") {
-    rooms = m.rooms;
+    rooms = m.rooms || [];
+    // If our current room vanished (shouldn't happen), fall back gracefully.
+    if (!rooms.some((r) => r.name === currentRoom) && rooms.length) {
+      currentRoom = rooms[0].name;
+    }
     showCitizens(m.users);
     showForums();
   }
@@ -122,23 +144,59 @@ function enterRoom(room) {
   $("message-input").focus();
 }
 
-// ---------- the message feed ----------
-
-function messageLine(m, withDate) {
+function messageLine(m, withDate, opts = {}) {
   const options = { hour: "2-digit", minute: "2-digit", hour12: false };
   if (withDate) Object.assign(options, { day: "numeric", month: "short" });
   const time = new Date(m.time).toLocaleString([], options);
   const mine = Boolean(myName) && m.sender.toLowerCase() === myName.toLowerCase();
 
   const line = element("div", "", `msg-row ${mine ? "msg-self" : "msg-other"}`);
-  const timeEl = element("span", `[${time}]`, "msg-time");
-  const senderEl = element("strong", `${m.sender}: `, "msg-sender");
-  const textEl = element("span", m.text, "msg-text");
+  line.dataset.id = String(m.id ?? "");
 
-  // Own messages: sender -> text -> time, so the timestamp sits on the
-  // right edge of the bubble. Others: time -> sender -> text.
-  if (mine) line.append(senderEl, textEl, timeEl);
-  else line.append(timeEl, senderEl, textEl);
+  if (m.deleted) {
+    line.classList.add("msg-deleted");
+    line.append(element("em", "[message deleted]", "msg-text"));
+    return line;
+  }
+
+  const header = element("div", "", "msg-header");
+  header.append(
+    element("span", mine ? `${m.sender} (You)` : m.sender, "msg-sender"),
+    element("span", time, "msg-time"),
+  );
+
+  const body = element("span", m.text, "msg-text");
+  if (m.edited) body.append(element("span", " (edited)", "msg-edited"));
+
+  line.append(header, body);
+
+  // No edit/delete controls on private scrolls (server rejects them anyway).
+  if (!opts.private) {
+    const canEdit = mine;
+    const canDeleteAnyInRoom = iAmCensor || iAmOwner;
+    if (canEdit || canDeleteAnyInRoom) {
+      const actions = element("div", "", "msg-actions");
+      if (canEdit) {
+        actions.append(
+          button("✎", (ev) => {
+            ev.stopPropagation();
+            promptEdit(m);
+          }, "msg-act"),
+        );
+      }
+      if (canEdit || canDeleteAnyInRoom) {
+        actions.append(
+          button("🗑", (ev) => {
+            ev.stopPropagation();
+            send({ type: "delete", id: m.id });
+          }, "msg-act danger"),
+        );
+      }
+      line.append(actions);
+    }
+  }
+
+  messageIndex.set(m.id, { el: line, msg: { ...m, mine } });
   return line;
 }
 
@@ -147,7 +205,6 @@ const systemLine = (text) => element("div", `📯 ${text}`, "msg-row msg-system"
 function addToRoom(line) {
   roomLines.push(line);
   if (view.type === "room") {
-    // Incremental append — avoids rebuilding the whole feed per message.
     const feed = $("message-feed");
     const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     feed.appendChild(line);
@@ -167,7 +224,39 @@ function appendArchive(line) {
   }
 }
 
-// errors and hints appear in whatever is on screen
+function promptEdit(m) {
+  const text = window.prompt("Edit your dispatch:", m.text);
+  if (text === null) return;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed === m.text) return;
+  send({ type: "edit", id: m.id, text: trimmed });
+}
+
+function applyEdit(m) {
+  const entry = messageIndex.get(m.id);
+  if (!entry) return;
+  // Rebuild the line in place: rebuild via messageLine with updated data.
+  const replacement = messageLine(
+    {
+      id: m.id,
+      sender: m.sender,
+      text: m.text,
+      time: m.time,
+      edited: true,
+    },
+    false,
+  );
+  entry.el.replaceWith(replacement);
+}
+
+function applyDelete(m) {
+  const entry = messageIndex.get(m.id);
+  if (!entry) return;
+  entry.el.classList.add("msg-deleted");
+  entry.el.replaceChildren(element("em", "[message deleted]", "msg-text"));
+  entry.msg.deleted = true;
+}
+
 function showSystem(text) {
   const line = systemLine(text);
   if (view.type === "scroll") {
@@ -188,6 +277,9 @@ function showView() {
   let title = currentRoom.toUpperCase();
   let description = DESCRIPTIONS[currentRoom] || "A new forum of the Republic";
   let lines = roomLines;
+
+  const ownerName = roomOwnerName(currentRoom);
+  if (ownerName) description = `${description} · Censor: ${ownerName} 👑`;
 
   if (view.type === "scroll") {
     const scroll = scrolls.get(view.key);
@@ -250,14 +342,24 @@ function ask(title, text, okLabel, needsName) {
 function showForums() {
   $("forum-list").replaceChildren(
     ...rooms.map((room) => {
-      const active = view.type === "room" && room === currentRoom ? " active" : "";
-      const item = element("li", room, "forum-item" + active);
+      const active = view.type === "room" && room.name === currentRoom ? " active" : "";
+      const owned = room.owner && room.owner.toLowerCase() === myName.toLowerCase();
+      const star = owned ? " 👑" : "";
+      const label = `${room.name}${star}`;
+      const item = element("li", label, "forum-item" + active);
+      if (owned) item.classList.add("owned");
       item.addEventListener("click", async () => {
-        if (room === currentRoom) {
+        if (room.name === currentRoom) {
           view = { type: "room" };
           refresh();
-        } else if (await ask("Enter Forum", `Leave ${currentRoom} and enter ${room}?`, "Enter")) {
-          send({ type: "join", room });
+        } else if (
+          await ask(
+            "Enter Forum",
+            `Leave ${currentRoom} and enter ${room.name}?`,
+            "Enter",
+          )
+        ) {
+          send({ type: "join", room: room.name });
         }
       });
       return item;
@@ -301,7 +403,7 @@ function addScroll(m) {
   if (!scrolls.has(key)) scrolls.set(key, { name, lines: [], unread: 0 });
 
   const scroll = scrolls.get(key);
-  scroll.lines.push(messageLine(m));
+  scroll.lines.push(messageLine(m, false, { private: true }));
   if (view.type === "scroll" && view.key === key) showView();
   else if (!mine) scroll.unread += 1;
   showScrolls();
@@ -325,15 +427,20 @@ let citizens = [];
 function citizenActions(user) {
   const actions = element("div", "", "mod-actions");
   actions.append(button("✉️ Scroll", () => openScroll(user.name), "act"));
+  const canModerate =
+    (iAmCensor || iAmOwner) &&
+    user.role !== "censor" &&
+    !(user.owner && user.room === currentRoom);
 
-  if (iAmCensor && user.role !== "censor") {
+  if (canModerate) {
     actions.append(
       button("🚪 Eject", () => send({ type: "kick", recipient: user.name }), "act"),
       button(
         "⛓️ Exile",
         async () => {
-          const text = `Exile ${user.name}? They cannot return until pardoned.`;
-          if (await ask("Exile", text, "Exile")) send({ type: "ban", recipient: user.name });
+          const text = `Exile ${user.name} from ${currentRoom}? They cannot return until pardoned.`;
+          if (await ask("Exile", text, "Exile"))
+            send({ type: "ban", recipient: user.name });
         },
         "act danger",
       ),
@@ -349,17 +456,24 @@ function showCitizens(users) {
     myName = me.name;
     iAmCensor = me.role === "censor";
   }
-  $("citizen-badge").textContent = `Citizen: ${myName}${iAmCensor ? " [Censor]" : ""}`;
-  $("new-forum-btn").hidden = !iAmCensor;
-  $("pardon-btn").hidden = !iAmCensor;
+  iAmOwner = isOwnerOfCurrentRoom();
+
+  // Badge: build [Owner] and/or [Censor].
+  const marks = [];
+  if (iAmOwner) marks.push("[Owner]");
+  if (iAmCensor) marks.push("[Censor]");
+  $("citizen-badge").textContent = `Citizen: ${myName}${marks.length ? " " + marks.join(" ") : ""}`;
+  $("new-forum-btn").hidden = false; // anyone can create a forum now
+  $("pardon-btn").hidden = !(iAmCensor || iAmOwner);
   $("online-count").textContent = `Online: ${users.length}`;
 
   $("citizen-list").replaceChildren(
     ...users.map((user) => {
       const row = element("li", "", "citizen-row");
-      const censor = user.role === "censor" ? " ⚖️" : "";
+      const ownerMark = user.owner ? " 👑" : "";
+      const censorMark = user.role === "censor" ? " ⚖️" : "";
       const you = me && user.name === me.name ? " (You)" : "";
-      const name = element("span", user.name + censor + you, "citizen-name");
+      const name = element("span", user.name + ownerMark + censorMark + you, "citizen-name");
       name.title = `In ${user.room}`;
       row.append(name);
 
