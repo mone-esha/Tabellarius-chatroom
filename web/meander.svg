@@ -1,0 +1,13 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'>
+<rect width='72' height='72' fill='#611812ff'/>
+<g fill='none' stroke='#d9b45a' stroke-width='2.5'>
+<g transform='translate(24 0) rotate(0 12 12)'><path d='M0 21H24M4 21V4H20V16H10V10H15'/></g>
+<g transform='translate(24 48) rotate(180 12 12)'><path d='M0 21H24M4 21V4H20V16H10V10H15'/></g>
+<g transform='translate(0 24) rotate(-90 12 12)'><path d='M0 21H24M4 21V4H20V16H10V10H15'/></g>
+<g transform='translate(48 24) rotate(90 12 12)'><path d='M0 21H24M4 21V4H20V16H10V10H15'/></g>
+<path d='M3 3H21V21H3ZM8 8H16V16H8Z'/>
+<path d='M51 3H69V21H51ZM56 8H64V16H56Z'/>
+<path d='M3 51H21V69H3ZM8 56H16V64H8Z'/>
+<path d='M51 51H69V69H51ZM56 56H64V64H56Z'/>
+</g>
+</svg>

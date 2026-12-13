@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tabellarius</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="window-frame">
+    <header class="top-bar">
+      <div class="brand-block">
+        <h1>TABELLARIUS</h1>
+        <span class="subtitle">IMPERIAL RELAY NETWORK</span>
+      </div>
+      <div id="citizen-badge" class="citizen-badge">Citizen: Guest</div>
+    </header>
+
+    <div class="board-grid">
+      <!-- Left Column: Forums & Archives -->
+      <aside class="panel left-panel">
+        <section>
+          <h2 class="panel-heading">FORUMS</h2>
+          <ul id="forum-list" class="forum-list"></ul>
+          <button id="new-forum-btn" class="secondary-btn full-width" hidden>+ New Forum</button>
+          <button id="pardon-btn" class="secondary-btn full-width" hidden>Pardon an Exile</button>
+        </section>
+
+        <section class="archives-box">
+          <h2 class="panel-heading">THE ARCHIVES</h2>
+          <div class="panel-sub">(TABULARIUM)</div>
+          <button id="view-history-btn" class="secondary-btn full-width">View History</button>
+        </section>
+      </aside>
+
+      <!-- Center Column: Active Forum & Dispatch Feed -->
+      <main class="panel center-panel">
+        <div class="room-header">
+          <h2 id="active-forum-title">FORUM ROMANUM</h2>
+          <p id="active-forum-desc">Open dispatch for all registered citizens</p>
+        </div>
+
+        <div id="message-feed" class="message-feed"></div>
+
+        <form id="dispatch-form" class="composer">
+          <input
+            id="message-input"
+            type="text"
+            placeholder="Inscribe your dispatch to the Forum..."
+            autocomplete="off"
+            required
+          />
+          <button type="submit" class="dispatch-btn">DISPATCH</button>
+        </form>
+      </main>
+
+      <!-- Right Column: Online Citizens & Private Scrolls -->
+      <aside class="panel right-panel">
+        <section>
+          <h2 class="panel-heading">CITIZENS PRESENT</h2>
+          <div id="online-count" class="panel-sub">Online: 0</div>
+          <ul id="citizen-list" class="citizen-list"></ul>
+        </section>
+
+        <section class="scrolls-box">
+          <h2 class="panel-heading">PRIVATE SCROLLS</h2>
+          <div class="panel-sub">(TABELLAE)</div>
+          <ul id="scroll-list" class="scroll-list"></ul>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Census / Login Modal -->
+  <div id="auth-modal" class="modal open">
+    <div class="modal-card">
+      <h2>SIGN THE CENSUS</h2>
+      <form id="auth-form">
+        <label for="username-input">Citizen Name</label>
+        <input id="username-input" type="text" autocomplete="username" required />
+        <label for="admin-pass-input">Password</label>
+        <input id="admin-pass-input" type="password" autocomplete="current-password" minlength="6" maxlength="64" required />
+        <button type="submit" class="dispatch-btn full-width">ENTER NETWORK</button>
+        <button type="submit" value="register" class="secondary-btn full-width">Register new citizen</button>
+        <p id="auth-error" role="alert"></p>
+      </form>
+    </div>
+  </div>
+
+  <dialog id="ask-dialog" class="modal-card">
+    <form method="dialog">
+      <h2 id="ask-title"></h2>
+      <p id="ask-text"></p>
+      <input id="ask-input" type="text" maxlength="30" autocomplete="off" />
+      <button id="ask-yes" value="yes" class="dispatch-btn full-width"></button>
+      <button value="no" class="secondary-btn full-width" formnovalidate>Cancel</button>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
