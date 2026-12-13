@@ -23,10 +23,12 @@ def main():
                 except socket.timeout:
                     continue
                 print(f"Connection from {address}")
-                threading.Thread(target=handle_client, args=(sock,),
-                daemon=True).start()
+                threading.Thread(
+                    target=handle_client, args=(sock,), daemon=True
+                ).start()
         except KeyboardInterrupt:
             print("\nForum Closed")
+
 
 if __name__=="__main__":
     main()

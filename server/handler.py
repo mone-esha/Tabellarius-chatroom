@@ -1,13 +1,24 @@
 import json
 import socket
+import sqlite3
 from datetime import datetime, timezone
 
-from config import DEFAULT_ROOMS, MAX_LINE_BYTES, MAX_MESSAGE_LENGTH
+from config import (
+    ARCHIVE_LIMIT,
+    DEFAULT_ROOMS,
+    MAX_LINE_BYTES,
+    MAX_MESSAGE_LENGTH,
+    MAX_ROOMS,
+)
 from database import db
 from server import state
 
-CLIENT_TYPES= ("register", "login", "join", "chat", "private", "kick", "ban", "pardon")
+CLIENT_TYPES= (
+    "register", "login", "join", "chat", "private",
+    "kick", "ban", "pardon", "create", "archive",
+)
 FIELDS= ("username", "password", "room", "recipient", "text")
+FIELD_LIMIT = MAX_LINE_BYTES
 
 
 def make_message(type, sender="", text="", room=None, recipient=None):
@@ -20,8 +31,9 @@ def make_message(type, sender="", text="", room=None, recipient=None):
         "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
+
 def encode(message):
-    return (json.dumps(message, ensure_ascii=False)+"\n").encode("utf-8")
+    return (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def read_lines(sock):
@@ -44,6 +56,8 @@ def parse_message(line):
         data= json.loads(line.decode("utf-8"))
     except RecursionError:
         raise ValueError("Message is nested too deeply")
+    except UnicodeDecodeError:
+        raise ValueError("Message is not valid UTF-8")
 
     if not isinstance(data, dict) or data.get("type") not in CLIENT_TYPES:
         raise ValueError("Unknown message type")
@@ -53,7 +67,9 @@ def parse_message(line):
         value= data.get(field, "")
         if not isinstance(value, str):
             raise ValueError(f"{field} must be text")
-        value.encode("utf-8") 
+        value.encode("utf-8")
+        if len(value)>FIELD_LIMIT:
+            raise ValueError(f"{field} is too long")
         message[field]= value
 
     message["text"]= message["text"].strip()
@@ -77,14 +93,16 @@ def send_citizens():
         message["users"]= [
             {"name": c.name, "role": c.role, "room": c.room} for c in online
         ]
+        message["rooms"]= db.list_rooms()
         data= encode(message)
         for c in online:
             c.send(data)
 
+
 def send_history(client):
     for row in db.room_history(client.room):
         message= make_message("history", row["sender"], row["text"], room=client.room)
-        message["time"] = row["created_at"]
+        message["time"]= row["created_at"]
         client.send(encode(message))
 
 
@@ -119,6 +137,8 @@ def login(client, username, password):
     client.role= user["role"]
     client.room= DEFAULT_ROOMS[0]
     if not state.add(client, user["username"]):
+        client.role= "citizen"
+        client.room= None
         send_error(client, "That citizen is already online")
         return
 
@@ -131,10 +151,11 @@ def login(client, username, password):
 
 
 def join(client, name):
-    room= next((r for r in DEFAULT_ROOMS if r.lower()==name.strip().lower()), None)
+    rooms= db.list_rooms()
+    room= next((r for r in rooms if r.lower() == name.strip().lower()), None)
     if room is None:
-        send_error(client, "Forums: " + ", ".join(DEFAULT_ROOMS))
-    elif room==client.room:
+        send_error(client, "Forums: " + ", ".join(rooms))
+    elif room== client.room:
         send_error(client, f"You are already in {room}")
     else:
         old_room, client.room= client.room, room
@@ -143,6 +164,29 @@ def join(client, name):
         send_history(client)
         notice(room, f"{client.name} joined {room}")
         send_citizens()
+
+def create_room(client, name):
+    name= " ".join(name.split())
+    rooms= db.list_rooms()
+    if client.role!="censor":
+        send_error(client, "Only a Censor can do that")
+    elif not (3<=len(name) <= 30 and name.isascii() and name.replace(" ", "").isalnum()):
+        send_error(client, "Forum name: 3-30 English letters, numbers or spaces")
+    elif name.lower() in [r.lower() for r in rooms]:
+        send_error(client, "That forum already exists")
+    elif len(rooms)>=MAX_ROOMS:
+        send_error(client, "There are too many forums")
+    else:
+        db.add_room(name)
+        client.send(encode(make_message("ok", text=f"{name} is now open")))
+        send_citizens()
+
+def send_archive(client):
+    for row in db.room_history(client.room, ARCHIVE_LIMIT):
+        message= make_message("archive", row["sender"], row["text"], room=client.room)
+        message["time"]= row["created_at"]
+        client.send(encode(message))
+
 
 def private(client, recipient, text):
     target= state.find(recipient.strip())
@@ -153,7 +197,7 @@ def private(client, recipient, text):
     else:
         data= encode(make_message("private", client.name, text, recipient=target.name))
         target.send(data)
-        client.send(data) 
+        client.send(data)
 
 
 def leave(client, text):
@@ -169,7 +213,7 @@ def eject(target, what):
     try:
         target.sock.shutdown(socket.SHUT_RDWR)
     except OSError:
-        pass 
+        pass
 
 
 def moderate(client, action, name):
@@ -192,15 +236,21 @@ def moderate(client, action, name):
         send_error(client, "A Censor cannot be ejected or exiled")
         return
 
-    if action=="ban":
-        db.ban_user(user["username"], client.name)
-    target = state.find(user["username"])
+    target= state.find(user["username"])
 
     if action=="kick" and target is None:
         send_error(client, "That citizen is not online")
         return
 
-    what= "exiled" if action=="ban" else "ejected from the Forum"
+    if action=="ban":
+        created= db.ban_user(user["username"], client.name)
+        if not created:
+            send_error(client, "That citizen is already exiled")
+            return
+        what= "exiled"
+    else:
+        what= "ejected from the Forum"
+
     if target:
         eject(target, what)
     client.send(encode(make_message("ok", text=f"{user['username']} was {what}")))
@@ -215,6 +265,10 @@ def route(client, message):
         send_error(client, "Log in first")
     elif message["type"]=="join":
         join(client, message["room"])
+    elif message["type"]=="create":
+        create_room(client, message["room"])
+    elif message["type"]=="archive":
+        send_archive(client)
     elif message["type"]=="private":
         private(client, message["recipient"], message["text"])
     elif message["type"] in ("kick", "ban", "pardon"):
@@ -237,9 +291,12 @@ def handle_client(sock):
             except ValueError as error:
                 send_error(client, str(error))
                 continue
-            route(client, message)
+            try:
+                route(client, message)
+            except (ValueError, sqlite3.Error) as error:
+                send_error(client, f"Server error: {error}")
     except (OSError, ValueError):
-        pass  
+        pass
     finally:
         if client.name:
             leave(client, f"{client.name} left {client.room}")

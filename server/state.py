@@ -1,8 +1,8 @@
 import threading
 
 clients= []
-lock= threading.Lock()
-presence_lock= threading.Lock() 
+lock= threading.RLock()
+presence_lock= threading.Lock()
 
 
 class Client:
@@ -50,4 +50,5 @@ def everyone():
         return list(clients)
 
 def find(name):
-    return next((c for c in everyone() if c.name.lower()==name.lower()), None)
+    with lock:
+        return next((c for c in clients if c.name.lower()==name.lower()), None)
