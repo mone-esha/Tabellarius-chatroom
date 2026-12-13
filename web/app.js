@@ -128,13 +128,17 @@ function messageLine(m, withDate) {
   const options = { hour: "2-digit", minute: "2-digit", hour12: false };
   if (withDate) Object.assign(options, { day: "numeric", month: "short" });
   const time = new Date(m.time).toLocaleString([], options);
+  const mine = Boolean(myName) && m.sender.toLowerCase() === myName.toLowerCase();
 
-  const line = element("div", "", "msg-row");
-  line.append(
-    element("span", `[${time}]`, "msg-time"),
-    element("strong", `${m.sender}: `),
-    element("span", m.text),
-  );
+  const line = element("div", "", `msg-row ${mine ? "msg-self" : "msg-other"}`);
+  const timeEl = element("span", `[${time}]`, "msg-time");
+  const senderEl = element("strong", `${m.sender}: `, "msg-sender");
+  const textEl = element("span", m.text, "msg-text");
+
+  // Own messages: sender -> text -> time, so the timestamp sits on the
+  // right edge of the bubble. Others: time -> sender -> text.
+  if (mine) line.append(senderEl, textEl, timeEl);
+  else line.append(timeEl, senderEl, textEl);
   return line;
 }
 
